@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import Board from './components/Board';
 import TrainingDashboard from './components/TrainingDashboard';
 import TrainingPanel from './components/TrainingPanel';
+import ArenaDashboard from './components/ArenaDashboard';
 import { useTrainer } from './train/useTrainer';
 import {
   BOARD_SIZE,
@@ -19,7 +20,7 @@ const AI_WATCHDOG_MS = AI_TIME_MS + 1800;
 const AUTO_MIN_GAP_MS = 480;
 
 type Mode = 'duo' | 'solo' | 'auto';
-type View = 'play' | 'train';
+type View = 'play' | 'train' | 'arena';
 
 interface ResultCopy {
   title: string;
@@ -112,6 +113,7 @@ export default function App() {
   const [history, setHistory] = useState<number[]>([]);
   const [result, setResult] = useState<GameResult | null>(null);
   const [thinking, setThinking] = useState(false);
+  const [aiEngine, setAiEngine] = useState<'net' | 'mcts' | null>(null);
 
   const workerRef = useRef<Worker | null>(null);
   const requestRef = useRef(0);
@@ -179,7 +181,13 @@ export default function App() {
 
     const worker = workerRef.current;
     if (worker) {
-      worker.postMessage({ id, board: nextBoard, player, timeMs: AI_TIME_MS });
+      worker.postMessage({
+        id,
+        board: nextBoard,
+        player,
+        timeMs: AI_TIME_MS,
+        lastMove: historyRef.current[historyRef.current.length - 1] ?? null,
+      });
     } else {
       window.setTimeout(() => {
         if (requestRef.current !== id) return;
@@ -203,6 +211,7 @@ export default function App() {
     setHistory([]);
     setResult(null);
     setThinking(false);
+    setAiEngine(null);
     if (autoStart) startAi(fresh, 1);
   }
 
@@ -278,11 +287,19 @@ export default function App() {
 
     try {
       worker = new Worker(new URL('./game/ai.worker.ts', import.meta.url), { type: 'module' });
-      worker.onmessage = (event: MessageEvent<{ id: number; move: number; player: Player }>) => {
+      worker.onmessage = (
+        event: MessageEvent<{
+          id: number;
+          move: number;
+          player: Player;
+          engine: 'net' | 'mcts';
+        }>,
+      ) => {
         if (event.data.id !== requestRef.current) return;
         window.clearTimeout(watchdogRef.current);
 
-        const { move, player } = event.data;
+        const { move, player, engine } = event.data;
+        setAiEngine(engine);
         if (modeRef.current === 'auto') {
           const wait = Math.max(0, AUTO_MIN_GAP_MS - (performance.now() - lastMoveAtRef.current));
           if (wait > 0) {
@@ -300,6 +317,7 @@ export default function App() {
       };
       worker.onerror = () => {
         workerRef.current = null;
+        setAiEngine(null);
       };
       workerRef.current = worker;
     } catch {
@@ -311,6 +329,10 @@ export default function App() {
       workerRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    workerRef.current?.postMessage({ type: 'refresh' });
+  }, [trainer.checkpoint?.game, view]);
 
   const copy = result ? resultCopy(result, mode) : null;
   const interactive = !result && !thinking && (mode === 'duo' || (mode === 'solo' && turn === 1));
@@ -339,7 +361,9 @@ export default function App() {
     : mode === 'auto'
       ? 'Les deux camps jouent seuls. Relancez quand vous voulez.'
       : thinking
-        ? 'Il évalue les coups possibles.'
+        ? aiEngine === 'net'
+          ? 'Le réseau entraîné évalue les coups.'
+          : 'Recherche tactique en cours.'
         : 'Posez une pierre sur une case libre.';
   const lastMove = history.length > 0 ? history[history.length - 1] : null;
 
@@ -347,8 +371,14 @@ export default function App() {
     <main className="page">
       <div className="app">
         <section
-          className={`board-pane${view === 'train' ? ' board-pane--train' : ''}`}
-          aria-label={view === 'train' ? 'Entraînement de l’IA' : 'Plateau de jeu'}
+          className={`board-pane${view !== 'play' ? ' board-pane--train' : ''}`}
+          aria-label={
+            view === 'train'
+              ? 'Entraînement de l’IA'
+              : view === 'arena'
+                ? 'Arène des modèles'
+                : 'Plateau de jeu'
+          }
         >
           <header className="stage-head">
             <div className="stage-brand">
@@ -397,6 +427,14 @@ export default function App() {
                   <span className="mode-nav-dot" aria-hidden="true" />
                 )}
               </button>
+              <button
+                type="button"
+                className={view === 'arena' ? 'is-active' : ''}
+                aria-pressed={view === 'arena'}
+                onClick={() => setView('arena')}
+              >
+                Arène
+              </button>
             </nav>
           </header>
 
@@ -424,12 +462,14 @@ export default function App() {
             <span>{mode === 'auto' ? '61 cases · 2 IA' : '61 cases · 2 joueurs'}</span>
           </footer>
             </>
-          ) : (
+          ) : view === 'train' ? (
             <TrainingDashboard trainer={trainer} />
+          ) : (
+            <ArenaDashboard trainer={trainer} />
           )}
         </section>
 
-        <aside className={`panel${view === 'train' ? ' panel--train' : ''}`}>
+        <aside className={`panel${view === 'play' ? '' : ' panel--train'}`}>
           {view === 'play' ? (
             <>
           <div className="segmented" role="group" aria-label="Mode de jeu">
@@ -473,14 +513,32 @@ export default function App() {
           <div className="players" role="list">
             <PlayerRow
               name="Noir"
-              meta={mode === 'solo' ? 'Vous' : mode === 'auto' ? 'Intelligence artificielle' : 'Joueur 1'}
+              meta={
+                mode === 'solo'
+                  ? 'Vous'
+                  : mode === 'auto'
+                    ? aiEngine === 'net'
+                      ? 'Réseau entraîné'
+                      : 'Intelligence artificielle'
+                    : 'Joueur 1'
+              }
               black
               active={!result && turn === 1}
               thinking={mode === 'auto' && thinking}
             />
             <PlayerRow
               name="Bleu"
-              meta={mode === 'solo' ? 'Ordinateur' : mode === 'auto' ? 'Intelligence artificielle' : 'Joueur 2'}
+              meta={
+                mode === 'solo'
+                  ? aiEngine === 'net'
+                    ? 'Réseau entraîné'
+                    : 'Ordinateur'
+                  : mode === 'auto'
+                    ? aiEngine === 'net'
+                      ? 'Réseau entraîné'
+                      : 'Intelligence artificielle'
+                    : 'Joueur 2'
+              }
               black={false}
               active={!result && turn === 2}
               thinking={thinking}

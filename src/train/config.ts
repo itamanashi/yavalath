@@ -12,17 +12,22 @@ export const TRAINING_CONFIG = {
   evalEvery: 200,
   evalGames: 20,
   evalSimulations: 32,
-  arenaEvery: 100,
-  arenaGames: 20,
+  // 200 games at once, less often: the score does not mix network versions.
+  arenaEvery: 1_000,
+  arenaGames: 200,
   arenaSimulations: 32,
-  arenaWindowGames: 200,
   arenaPromotionScore: 0.6,
+  arenaInitialElo: 1_000,
+  // The 7-plane replay buffer is large. Keep the most recent positions in the
+  // checkpoint and save often enough that a reload loses little work.
   checkpointEvery: 5,
-  checkpointMinIntervalMs: 3000,
+  checkpointMinIntervalMs: 10_000,
+  checkpointBufferSize: 20_000,
   validationSize: 256,
   validationStartGame: 1_000,
   validationMinBuffer: 2_048,
   validationEvery: 100,
+  validationRefreshEvery: 2_000,
   learningRate: 0.0018,
   learningRateHorizon: 1000,
   simulations: {
@@ -30,10 +35,11 @@ export const TRAINING_CONFIG = {
     normal: 24,
     fast: 8,
   } as Record<TrainSpeed, number>,
+  // Two steps per game: with 7 planes, more replay per game overfits at equal time.
   trainSteps: {
-    slow: 8,
-    normal: 6,
-    fast: 4,
+    slow: 2,
+    normal: 2,
+    fast: 2,
   } as Record<TrainSpeed, number>,
 } as const;
 

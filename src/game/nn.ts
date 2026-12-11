@@ -1,5 +1,5 @@
 import { BOARD_SIZE } from './yavalath';
-import { INPUT_SIZE, isLegal } from './encoding';
+import { INPUT_SIZE, LEGACY_INPUT_SIZE, isLegal } from './encoding';
 
 const HIDDEN = 128;
 const VALUE_HIDDEN = 48;
@@ -31,6 +31,12 @@ export interface NetSample {
   x: Float32Array;
   policy: Float32Array;
   value: number;
+}
+
+export interface OptimizerState {
+  m: Float32Array[];
+  v: Float32Array[];
+  stepCount: number;
 }
 
 interface Param {
@@ -290,14 +296,54 @@ export class PolicyValueNet {
     return this.params.map((param) => param.w.slice());
   }
 
+  exportOptimizer(): OptimizerState {
+    return {
+      m: this.params.map((param) => param.m.slice()),
+      v: this.params.map((param) => param.v.slice()),
+      stepCount: this.stepCount,
+    };
+  }
+
+  /** Restores Adam after the weights, so a reload does not shake the model. */
+  importOptimizer(state: OptimizerState): boolean {
+    if (!state || !Array.isArray(state.m) || !Array.isArray(state.v)) return false;
+    if (state.m.length !== this.params.length || state.v.length !== this.params.length) {
+      return false;
+    }
+    if (!Number.isFinite(state.stepCount) || state.stepCount < 0) return false;
+
+    for (let i = 0; i < this.params.length; i += 1) {
+      if (!state.m[i] || state.m[i].length !== this.params[i].m.length) return false;
+      if (!state.v[i] || state.v[i].length !== this.params[i].v.length) return false;
+    }
+
+    for (let i = 0; i < this.params.length; i += 1) {
+      this.params[i].m.set(state.m[i]);
+      this.params[i].v.set(state.v[i]);
+    }
+    this.stepCount = Math.floor(state.stepCount);
+    return true;
+  }
+
   importWeights(weights: ReadonlyArray<ArrayLike<number>>): boolean {
     this.migratedFromLegacy = false;
 
     if (this.copyWeights(weights)) return true;
-    if (!this.copyLegacyValueHead(weights)) return false;
 
-    this.migratedFromLegacy = true;
-    return true;
+    const legacyLayouts: Array<[number, number]> = [
+      [INPUT_SIZE, LEGACY_VALUE_HIDDEN],
+      [LEGACY_INPUT_SIZE, VALUE_HIDDEN],
+      [LEGACY_INPUT_SIZE, LEGACY_VALUE_HIDDEN],
+    ];
+
+    for (const [inputSize, valueHidden] of legacyLayouts) {
+      if (this.copyLegacyWeights(weights, inputSize, valueHidden)) {
+        this.migratedFromLegacy = true;
+        return true;
+      }
+    }
+
+    return false;
   }
 
   private copyWeights(weights: ReadonlyArray<ArrayLike<number>>): boolean {
@@ -316,46 +362,62 @@ export class PolicyValueNet {
   }
 
   /**
-   * Keeps a checkpoint saved with the 32-neuron value head: the trunk and the
-   * policy head are copied, the learned value neurons are kept, and the 16 new
-   * neurons start with small weights so the next steps can train them.
+   * Copies a checkpoint from an older layout: a 3-plane input and/or a
+   * 32-neuron value head. New input planes start at zero and new value
+   * neurons start with small random weights.
    */
-  private copyLegacyValueHead(weights: ReadonlyArray<ArrayLike<number>>): boolean {
-    const legacySizes = [
-      HIDDEN * INPUT_SIZE,
+  private copyLegacyWeights(
+    weights: ReadonlyArray<ArrayLike<number>>,
+    inputSize: number,
+    valueHidden: number,
+  ): boolean {
+    const sizes = [
+      HIDDEN * inputSize,
       HIDDEN,
       HIDDEN * HIDDEN,
       HIDDEN,
       BOARD_SIZE * HIDDEN,
       BOARD_SIZE,
-      LEGACY_VALUE_HIDDEN * HIDDEN,
-      LEGACY_VALUE_HIDDEN,
-      LEGACY_VALUE_HIDDEN,
+      valueHidden * HIDDEN,
+      valueHidden,
+      valueHidden,
       1,
     ];
 
-    if (weights.length !== legacySizes.length) return false;
-    for (let i = 0; i < legacySizes.length; i += 1) {
-      if (weights[i].length !== legacySizes[i]) return false;
+    if (weights.length !== sizes.length) return false;
+    for (let i = 0; i < sizes.length; i += 1) {
+      if (!weights[i] || weights[i].length !== sizes[i]) return false;
     }
 
-    for (let i = 0; i < 6; i += 1) this.params[i].w.set(weights[i]);
+    this.w1.w.fill(0);
+    for (let out = 0; out < HIDDEN; out += 1) {
+      const source = out * inputSize;
+      const target = out * INPUT_SIZE;
+      for (let i = 0; i < inputSize; i += 1) {
+        this.w1.w[target + i] = weights[0][source + i];
+      }
+    }
+    this.b1.w.set(weights[1]);
+    this.w2.w.set(weights[2]);
+    this.b2.w.set(weights[3]);
+    this.wp.w.set(weights[4]);
+    this.bp.w.set(weights[5]);
 
     this.wv1.w.fill(0);
-    this.wv1.w.set(weights[6], 0);
-    for (let i = LEGACY_VALUE_HIDDEN * HIDDEN; i < VALUE_HIDDEN * HIDDEN; i += 1) {
+    for (let i = 0; i < valueHidden * HIDDEN; i += 1) this.wv1.w[i] = weights[6][i];
+    for (let i = valueHidden * HIDDEN; i < VALUE_HIDDEN * HIDDEN; i += 1) {
       this.wv1.w[i] = randn() * 0.01;
     }
 
     this.bv1.w.fill(0);
-    this.bv1.w.set(weights[7], 0);
-    for (let i = LEGACY_VALUE_HIDDEN; i < VALUE_HIDDEN; i += 1) {
+    for (let i = 0; i < valueHidden; i += 1) this.bv1.w[i] = weights[7][i];
+    for (let i = valueHidden; i < VALUE_HIDDEN; i += 1) {
       this.bv1.w[i] = randn() * 0.01;
     }
 
     this.wv2.w.fill(0);
-    this.wv2.w.set(weights[8], 0);
-    for (let i = LEGACY_VALUE_HIDDEN; i < VALUE_HIDDEN; i += 1) {
+    for (let i = 0; i < valueHidden; i += 1) this.wv2.w[i] = weights[8][i];
+    for (let i = valueHidden; i < VALUE_HIDDEN; i += 1) {
       this.wv2.w[i] = randn() * 0.01;
     }
 

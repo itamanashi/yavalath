@@ -1,4 +1,5 @@
 import { BOARD_SIZE, CELLS, cellIndex } from './yavalath';
+import { INPUT_PLANES } from './encoding';
 import type { TrainingExample } from './selfplay';
 
 export const SYMMETRY_COUNT = 12;
@@ -59,9 +60,9 @@ export function symmetrySample(
 
   for (let cell = 0; cell < BOARD_SIZE; cell += 1) {
     const target = permutation[cell];
-    x[target] = sample.x[cell];
-    x[BOARD_SIZE + target] = sample.x[BOARD_SIZE + cell];
-    x[BOARD_SIZE * 2 + target] = sample.x[BOARD_SIZE * 2 + cell];
+    for (let plane = 0; plane < INPUT_PLANES; plane += 1) {
+      x[plane * BOARD_SIZE + target] = sample.x[plane * BOARD_SIZE + cell];
+    }
     policy[target] = sample.policy[cell];
   }
 
@@ -70,5 +71,6 @@ export function symmetrySample(
     policy,
     value: sample.value,
     player: sample.player,
+    game: sample.game,
   };
 }

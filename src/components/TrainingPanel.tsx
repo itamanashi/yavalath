@@ -3,9 +3,16 @@ import type { TrainerController } from '../train/useTrainer';
 import type { TrainerStatus, TrainSpeed } from '../train/types';
 import MiniBoard from './MiniBoard';
 import { NETWORK_INFO } from '../game/nn';
+import { SPEED_LABEL } from '../train/config';
 
 const EMPTY_BOARD = new Uint8Array(61);
 const NUMBER = new Intl.NumberFormat('fr-FR');
+const COPY_DATE = new Intl.DateTimeFormat('fr-FR', {
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+});
 
 const STATUS_TITLE: Record<TrainerStatus, string> = {
   idle: 'Prêt à apprendre',
@@ -25,14 +32,26 @@ interface TrainingPanelProps {
 }
 
 export default function TrainingPanel({ trainer }: TrainingPanelProps) {
-  const { status, speed, metrics, live, recent, activity, error, checkpoint } = trainer;
+  const { status, speed, metrics, live, recent, activity, error, checkpoint, copies } = trainer;
   const [confirmReset, setConfirmReset] = useState(false);
+  const [copyName, setCopyName] = useState(`${SPEED_LABEL[speed]} · max`);
+  const [confirmRestore, setConfirmRestore] = useState<string | null>(null);
 
   useEffect(() => {
     if (!confirmReset) return;
     const timeout = window.setTimeout(() => setConfirmReset(false), 3500);
     return () => window.clearTimeout(timeout);
   }, [confirmReset]);
+
+  useEffect(() => {
+    setCopyName(`${SPEED_LABEL[speed]} · max`);
+  }, [speed]);
+
+  useEffect(() => {
+    if (!confirmRestore) return;
+    const timeout = window.setTimeout(() => setConfirmRestore(null), 3500);
+    return () => window.clearTimeout(timeout);
+  }, [confirmRestore]);
 
   const busy = status === 'running' || status === 'pausing';
   const primaryLabel =
@@ -98,6 +117,21 @@ export default function TrainingPanel({ trainer }: TrainingPanelProps) {
     setConfirmReset(false);
   }
 
+  function handleSaveCopy() {
+    const name = copyName.trim() || `${SPEED_LABEL[speed]} · max`;
+    setCopyName(name);
+    trainer.saveCopy(name);
+  }
+
+  function handleRestore(key: string) {
+    if (confirmRestore !== key) {
+      setConfirmRestore(key);
+      return;
+    }
+    setConfirmRestore(null);
+    trainer.restoreCopy(key);
+  }
+
   return (
     <div className="train-panel">
       <div className={`train-state is-${status}`}>
@@ -158,6 +192,66 @@ export default function TrainingPanel({ trainer }: TrainingPanelProps) {
           ))}
         </div>
       </div>
+
+      <section className="model-copies" aria-label="Copies du modèle">
+        <div className="model-copies-head">
+          <span className="control-label">Copies du modèle</span>
+          <span className="model-copies-count">
+            {copies.length === 0
+              ? 'Aucune'
+              : `${copies.length} gardée${copies.length > 1 ? 's' : ''}`}
+          </span>
+        </div>
+        <p className="model-copies-note">
+          Une copie garde les poids et la progression. Restaurer remplace le modèle actuel
+          et recharge la page.
+        </p>
+        <div className="copy-form">
+          <input
+            type="text"
+            value={copyName}
+            maxLength={40}
+            aria-label="Nom de la copie"
+            onChange={(event) => setCopyName(event.target.value)}
+          />
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={handleSaveCopy}
+            disabled={metrics.games === 0}
+          >
+            Sauvegarder
+          </button>
+        </div>
+        {copies.length > 0 && (
+          <ul className="copy-list">
+            {copies.map((copy) => (
+              <li key={copy.key}>
+                <span className="copy-meta">
+                  <span className="copy-name">{copy.name}</span>
+                  <span className="copy-sub">
+                    partie {NUMBER.format(copy.games)}
+                    {copy.elo !== null ? ` · Elo ${NUMBER.format(copy.elo)}` : ''} ·{' '}
+                    {COPY_DATE.format(new Date(copy.savedAt))}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  className={`copy-restore${confirmRestore === copy.key ? ' is-confirm' : ''}`}
+                  aria-label={`Restaurer la copie ${copy.name}`}
+                  onClick={() => handleRestore(copy.key)}
+                  disabled={busy}
+                  title={
+                    busy ? 'Mettez l’entraînement en pause avant de restaurer.' : undefined
+                  }
+                >
+                  {confirmRestore === copy.key ? 'Confirmer' : 'Restaurer'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <section className="live-card" aria-label="Partie d’entraînement en direct">
         <div className="live-card-head">

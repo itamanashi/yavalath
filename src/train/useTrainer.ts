@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   EMPTY_METRICS,
+  type CheckpointCopyInfo,
   type CheckpointInfo,
   type LiveGame,
   type TrainerEvent,
@@ -21,10 +22,13 @@ export interface TrainerController {
   activity: string;
   error: string | null;
   checkpoint: CheckpointInfo | null;
+  copies: CheckpointCopyInfo[];
   start: () => void;
   pause: () => void;
   reset: () => void;
   setSpeed: (speed: TrainSpeed) => void;
+  saveCopy: (name: string) => void;
+  restoreCopy: (key: string) => void;
 }
 
 export function useTrainer(): TrainerController {
@@ -37,6 +41,7 @@ export function useTrainer(): TrainerController {
   const [activity, setActivity] = useState('Prêt à apprendre.');
   const [error, setError] = useState<string | null>(null);
   const [checkpoint, setCheckpoint] = useState<CheckpointInfo | null>(null);
+  const [copies, setCopies] = useState<CheckpointCopyInfo[]>([]);
 
   const workerRef = useRef<Worker | null>(null);
   const resettingRef = useRef(false);
@@ -92,9 +97,16 @@ export function useTrainer(): TrainerController {
           setPoints(message.points);
           setRecent(message.recent);
           setCheckpoint({ game: message.metrics.games, savedAt: message.savedAt });
+          worker.postMessage({ type: 'list-copies' });
           break;
         case 'checkpoint':
           setCheckpoint({ game: message.game, savedAt: message.savedAt });
+          break;
+        case 'copies':
+          setCopies(message.copies);
+          break;
+        case 'copy-restored':
+          window.location.reload();
           break;
         case 'metrics': {
           setMetrics(message.metrics);
@@ -203,6 +215,14 @@ export function useTrainer(): TrainerController {
     worker?.postMessage({ type: 'speed', speed: next });
   }, []);
 
+  const saveCopy = useCallback((name: string) => {
+    workerRef.current?.postMessage({ type: 'save-copy', name });
+  }, []);
+
+  const restoreCopy = useCallback((key: string) => {
+    workerRef.current?.postMessage({ type: 'restore-copy', key });
+  }, []);
+
   return {
     status,
     speed,
@@ -213,9 +233,12 @@ export function useTrainer(): TrainerController {
     activity,
     error,
     checkpoint,
+    copies,
     start,
     pause,
     reset,
     setSpeed,
+    saveCopy,
+    restoreCopy,
   };
 }
