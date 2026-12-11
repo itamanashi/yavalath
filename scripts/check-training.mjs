@@ -5,6 +5,9 @@ const server = await createServer({
   server: { middlewareMode: true },
   appType: 'custom',
   logLevel: 'error',
+  // No browser client here: skip the dependency pre-scan, which would
+  // otherwise keep running while the server closes and print a noisy error.
+  optimizeDeps: { noDiscovery: true },
 });
 
 try {
