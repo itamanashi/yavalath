@@ -98,7 +98,7 @@ src/
 | Bundle CSS | 22,01 kB — 5,21 kB gzip |
 | Workers buildés | 3,22 kB (IA) / 23,11 kB (entraînement) |
 | Serveur de dev, hôte local | 200 |
-| Serveur de dev, hôte de prévisualisation étranger | **200 après correction** (403 avant) |
+| Serveur de dev, hôte de prévisualisation étranger | **200 avec `YAVALATH_LAN=1`** (403 avant, et 403 par défaut après correction) |
 | Symétries vs règles | 6 611 comparaisons, **0 divergence** |
 | Signe du gradient | **400/400** cohérents avec les différences finies |
 | Auto-jeu (3 parties) | politiques normalisées, labels de valeur exacts, nombre d'exemples = nombre de coups |
@@ -223,7 +223,7 @@ Recommandations, par ordre de coût :
 
 ### 5.9 Sécurité et vie privée
 
-Excellents résultats : aucune requête réseau, aucun `fetch`/`WebSocket`, aucun `eval`/`new Function`, aucun `dangerouslySetInnerHTML`, aucun secret, aucune analytics. Les données d'entraînement restent dans IndexedDB, locale au navigateur. `npm audit` est vide. Les seuls points d'attention sont l'absence de CSP (défense en profondeur, facultative pour une app statique) et `allowedHosts: true` dans la configuration de développement, acceptable pour un outil local mais à ne pas reporter en production si le serveur de dev était exposé.
+Excellents résultats : aucune requête réseau, aucun `fetch`/`WebSocket`, aucun `eval`/`new Function`, aucun `dangerouslySetInnerHTML`, aucun secret, aucune analytics. Les données d'entraînement restent dans IndexedDB, locale au navigateur. `npm audit` est vide. Les seuls points d'attention sont l'absence de CSP (défense en profondeur, facultative pour une app statique) et l'ouverture réseau du serveur de développement. Elle est désactivée par défaut et ne s'active que sur demande avec `YAVALATH_LAN=1` ; dans ce mode, `allowedHosts: true` accepte les hôtes de prévisualisation. Ne pas lancer ce mode sur un réseau non fiable.
 
 ### 5.10 Code : dette et finitions
 
@@ -317,17 +317,28 @@ Excellents résultats : aucune requête réseau, aucun `fetch`/`WebSocket`, aucu
 
 ### 8.1 Accès au serveur de développement
 
-`vite.config.ts` écoutait sur `127.0.0.1` et n'autorisait que les hôtes locaux : depuis un téléphone, un conteneur ou la prévisualisation distante, l'application était inaccessible (403 « Blocked request »). Remplacé par :
+Le serveur de développement reste sur `127.0.0.1` par défaut. Pour l'ouvrir au réseau local (téléphone, conteneur, prévisualisation distante), il faut le demander explicitement :
 
-```ts
-server: {
-  host: true,
-  port: 5173,
-  allowedHosts: true, // dev uniquement
-}
+```bash
+YAVALATH_LAN=1 npm run dev
 ```
 
-Vérifié : requête avec un `Host` de prévisualisation → **200** (au lieu de 403 avant).
+Sous PowerShell : `$env:YAVALATH_LAN='1'; npm run dev`.
+
+`vite.config.ts` lit cette variable et, seulement dans ce cas, écoute sur toutes les interfaces et désactive le contrôle d'hôte :
+
+```ts
+const env = loadEnv(mode, '.', 'YAVALATH_');
+const lan = env.YAVALATH_LAN === '1';
+
+server: {
+  host: lan ? true : '127.0.0.1',
+  port: 5173,
+  ...(lan ? { allowedHosts: true } : {}),
+},
+```
+
+Vérifié : sans la variable, le serveur écoute sur `127.0.0.1` et refuse un `Host` étranger (403) ; avec `YAVALATH_LAN=1`, il annonce les adresses réseau et accepte un `Host` de prévisualisation (200). L'accès depuis un autre appareil n'a pas pu être testé dans l'environnement d'audit, où le réseau local est filtré.
 
 ### 8.2 Sortie de `npm run check`
 
@@ -376,7 +387,8 @@ npm ci
 npm run check     # règles + formation
 npm run build     # tsc --noEmit && vite build
 npm audit
-npm run dev       # http://localhost:5173
+npm run dev       # http://127.0.0.1:5173
+YAVALATH_LAN=1 npm run dev  # accès réseau, sur demande
 ```
 
 Les tests dynamiques supplémentaires (symétries, gradient, tactique MCTS, débit) ont été exécutés via un harnais temporaire supprimé après usage ; ils ne sont pas commités. Les intégrer à `scripts/` serait une bonne première étape pour F18.
